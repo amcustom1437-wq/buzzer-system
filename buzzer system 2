@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple Buzzer Game</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        body { font-family: sans-serif; margin: 20px; background-color: #f4f4f4; color: #333; }
+        .container { max-width: 800px; margin: 0 auto; background-color: #fff; padding: 25px; border-radius: 8px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
+        h1, h2 { text-align: center; color: #0056b3; }
+        .buzzer-area { text-align: center; margin: 30px 0; }
+        #buzzButton {
+            background-color: #007bff;
+            color: white;
+            padding: 30px 60px;
+            font-size: 2.5em;
+            border: none;
+            border-radius: 50%;
+            cursor: pointer;
+            box-shadow: 0 6px 15px rgba(0,0,0,0.2);
+            transition: background-color 0.3s ease, transform 0.1s ease;
+            outline: none;
+        }
+        #buzzButton:hover { background-color: #0056b3; transform: scale(1.02); }
+        #buzzButton:active { transform: scale(0.98); }
+        #buzzButton.buzzed { background-color: #dc3545; cursor: not-allowed; }
+
+        #buzzedMessage {
+            font-size: 1.8em;
+            color: #28a745;
+            text-align: center;
+            margin-top: 20px;
+            font-weight: bold;
+        }
+        #buzzedMessage.hidden { display: none; }
+
+        .game-controls, .player-list { margin-top: 30px; border-top: 1px solid #eee; padding-top: 20px; }
+        .game-controls button {
+            background-color: #28a745;
+            color: white;
+            padding: 10px 15px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            margin-right: 10px;
+            transition: background-color 0.3s ease;
+        }
+        .game-controls button.reset { background-color: #ffc107; color: #333; }
+        .game-controls button.stop { background-color: #dc3545; }
+        .game-controls button:hover { opacity: 0.9; }
+
+        .player-list ul { list-style: none; padding: 0; }
+        .player-list li {
+            background-color: #e9ecef;
+            margin-bottom: 8px;
+            padding: 10px 15px;
+            border-radius: 5px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .player-list li span { font-weight: bold; }
+        .player-list li .score-controls button {
+            background-color: #6c757d;
+            color: white;
+            border: none;
+            padding: 5px 10px;
+            border-radius: 3px;
+            margin-left: 5px;
+            cursor: pointer;
+            font-size: 0.8em;
+        }
+        .player-list li .score-controls button:hover { background-color: #5a6268; }
+
+        #timerDisplay {
+            font-size: 3em;
+            font-weight: bold;
+            text-align: center;
+            margin-bottom: 20px;
+            color: #007bff;
+        }
+        #timerDisplay.active { color: #dc3545; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Online Buzzer System</h1>
+
+        <div id="registration" style="text-align: center; margin-bottom: 20px;">
+            <input type="text" id="usernameInput" placeholder="Enter your name" />
+            <button id="registerButton">Join Game</button>
+        </div>
+
+        <div id="gameArea" style="display: none;">
+            <p>Welcome, <strong id="myUsername"></strong>! (ID: <span id="myIdDisplay"></span>)</p>
+
+            <div id="timerDisplay">00:00</div>
+
+            <div class="buzzer-area">
+                <button id="buzzButton">BUZZ!</button>
+                <div id="buzzedMessage" class="hidden"></div>
+            </div>
+
+            <div class="game-controls">
+                <h2>Host Controls (for any connected player to use in this simple example)</h2>
+                <button onclick="startTimer()">Start Timer (30s)</button>
+                <button class="stop" onclick="stopTimer()">Stop Timer</button>
+                <button class="reset" onclick="resetTimer()">Reset Timer (30s)</button>
+                <button class="reset" onclick="resetBuzzer()">Reset Buzzer</button>
+                <input type="number" id="customTimerInput" placeholder="Custom time (s)" value="60">
+                <button onclick="startCustomTimer()">Start Custom Timer</button>
+            </div>
+
+            <div class="player-list">
+                <h2>Players & Scores</h2>
+                <ul id="playersList">
+                    <!-- Player items will be inserted here by JavaScript -->
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+
+        const registrationDiv = document.getElementById('registration');
+        const usernameInput = document.getElementById('usernameInput');
+        const registerButton = document.getElementById('registerButton');
+        const gameAreaDiv = document.getElementById('gameArea');
+        const myUsernameSpan = document.getElementById('myUsername');
+        const myIdDisplay = document.getElementById('myIdDisplay');
+
+        const buzzButton = document.getElementById('buzzButton');
+        const buzzedMessage = document.getElementById('buzzedMessage');
+        const playersList = document.getElementById('playersList');
+        const timerDisplay = document.getElementById('timerDisplay');
+        const customTimerInput = document.getElementById('customTimerInput');
+
+        let myId = null; // Store my own socket ID
+        let currentBuzzerId = null;
+        let timerIntervalClient = null; // Client-side interval for smooth timer display
+
+        // --- Event Handlers ---
+
+        registerButton.addEventListener('click', () => {
+            const username = usernameInput.value.trim();
+            if (username) {
+                socket.emit('registerPlayer', username);
+                myUsernameSpan.textContent = username;
+                registrationDiv.style.display = 'none';
+                gameAreaDiv.style.display = 'block';
+            } else {
+                alert('Please enter a username!');
+            }
+        });
+
+        buzzButton.addEventListener('click', () => {
+            if (!buzzButton.classList.contains('buzzed')) {
+                socket.emit('buzz');
+            }
+        });
+
+        // --- Socket.IO Listeners ---
+
+        socket.on('connect', () => {
+            console.log('Connected to server with ID:', socket.id);
+        });
+
+        socket.on('initialState', (state) => {
+            myId = state.myId;
+            myIdDisplay.textContent = state.myId;
+            updatePlayersAndScores(state.players, state.scores);
+            if (state.buzzedPlayer) {
+                displayBuzzer(state.buzzedPlayer, state.buzzedUsername);
+            }
+            updateTimerDisplay(state.timerValue, state.timerActive);
+        });
+
+        socket.on('updatePlayersAndScores', ({ players, scores }) => {
+            updatePlayersAndScores(players, scores);
+        });
+
+        socket.on('buzzed', (data) => {
+            displayBuzzer(data.buzzerId, data.buzzerUsername);
+        });
+
+        socket.on('buzzerReset', () => {
+            resetBuzzerUI();
+        });
+
+        socket.on('timerState', (data) => {
+            updateTimerDisplay(data.value, data.active);
+        });
+
+        socket.on('timerExpired', () => {
+            console.log('Server says timer expired!');
+            // You might want to automatically reset buzzer or disable buzzing here
+            // For now, just a console log.
+        });
+
+
+        // --- UI Update Functions ---
+
+        function updatePlayersAndScores(players, scores) {
+            playersList.innerHTML = '';
+            for (const id in players) {
+                const li = document.createElement('li');
+                li.innerHTML = `
+                    <span>${players[id]}</span>
+                    <span>Score: ${scores[id]}</span>
+                    <div class="score-controls">
+                        <button onclick="changeScore('${id}', 1)">+1</button>
+                        <button onclick="changeScore('${id}', -1)">-1</button>
+                    </div>
+                `;
+                playersList.appendChild(li);
+            }
+        }
+
+        function displayBuzzer(buzzerId, buzzerUsername) {
+            currentBuzzerId = buzzerId;
+            buzzedMessage.textContent = `${buzzerUsername} buzzed in!`;
+            buzzedMessage.classList.remove('hidden');
+            buzzButton.classList.add('buzzed');
+            buzzButton.disabled = true;
+        }
+
+        function resetBuzzerUI() {
+            currentBuzzerId = null;
+            buzzedMessage.textContent = '';
+            buzzedMessage.classList.add('hidden');
+            buzzButton.classList.remove('buzzed');
+            buzzButton.disabled = false;
+        }
+
+        function formatTime(seconds) {
+            const minutes = Math.floor(seconds / 60);
+            const remainingSeconds = seconds % 60;
+            return `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`;
+        }
+
+        function updateTimerDisplay(value, active) {
+            timerDisplay.textContent = formatTime(value);
+            if (active) {
+                timerDisplay.classList.add('active');
+            } else {
+                timerDisplay.classList.remove('active');
+            }
+
+            // Client-side interval to make timer countdown smoother,
+            // but the server is the source of truth
+            clearInterval(timerIntervalClient);
+            if (active && value > 0) {
+                let localTimerValue = value;
+                timerIntervalClient = setInterval(() => {
+                    localTimerValue--;
+                    if (localTimerValue >= 0) {
+                        timerDisplay.textContent = formatTime(localTimerValue);
+                    }
+                    if (localTimerValue <= 0) {
+                        clearInterval(timerIntervalClient);
+                        timerDisplay.classList.remove('active');
+                    }
+                }, 1000);
+            }
+        }
+
+
+        // --- Host Control Functions (Emit to Server) ---
+
+        function resetBuzzer() {
+            socket.emit('resetBuzzer');
+        }
+
+        function changeScore(playerId, scoreChange) {
+            socket.emit('updateScore', { playerId, scoreChange });
+        }
+
+        function startTimer() {
+            socket.emit('startTimer', 30); // Default to 30 seconds
+        }
+
+        function stopTimer() {
+            socket.emit('stopTimer');
+        }
+
+        function resetTimer() {
+            socket.emit('resetTimer', 30); // Default to 30 seconds
+        }
+
+        function startCustomTimer() {
+            const duration = parseInt(customTimerInput.value, 10);
+            if (!isNaN(duration) && duration > 0) {
+                socket.emit('startTimer', duration);
+            } else {
+                alert('Please enter a valid positive number for the custom timer.');
+            }
+        }
+
+    </script>
+</body>
+</html>
